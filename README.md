@@ -196,9 +196,13 @@ observations across workspaces unless the user explicitly requests a comparison.
 
 ### `list_library`
 Browse saved analyses. Search by filename or hook, filter by format, messaging
-angle, emotion, CTA, talent, offer, audio type, or seasonality, and sort by
-joined performance. `limit` is clamped to 1–100 and `offset` to zero or higher
-before the request leaves the local stdio server.
+angle, emotion, CTA, talent, offer type (`offer`), exact offer (`offer_label`),
+audio type, or seasonality, and sort by joined performance. For example, pass
+`offer_label: "20% off 2 / 25% off 3+"`; valid labels are in
+`facets.offer_labels`. Rows include `offer_label` and structured `offer_terms`.
+These fields and the label facet are absent for free-tier keys. `limit` is
+clamped to 1–100 and `offset` to zero or higher before the request leaves the
+local stdio server.
 ```
 {
   "brand_name": "Acme",
@@ -325,9 +329,11 @@ audience-mode reads, switch the axes to demographic dimensions such as
 `persona-read`. Creative axes follow taxonomy v2: `visual_format` (execution
 style), `asset_type` (production class), and `media_type` (auto-detected
 format) are three separate dimensions, with `ad_type` kept as a deprecated
-alias for `visual_format`. Demographics are account-level only, with no
-per-ad key: pairing a creative tag axis with a demographic axis is
-structurally `not_applicable` and returns an explicit `cross_contract`
+alias for `visual_format`. Either axis also accepts `offer_type` for the
+category or `offer_label` ("Offer terms") for the exact deal. Demographics are
+account-level only, with no per-ad key: pairing a creative tag axis with a
+demographic axis is structurally `not_applicable` and returns an explicit
+`cross_contract`
 instead of a populated grid. Audience-mode matrices need BOTH axes to be
 demographic instead — e.g. `demographic_age` by `demographic_gender` (the
 `demographic-read` template), or `demographic_segment` by
@@ -562,13 +568,39 @@ Find historical tag associations, under-observed tags, and standard taxonomy
 values that have not been tested. Rows include ROAS, CTR, thumbstop, and funnel
 scores when performance memory exists. These are observational comparisons;
 validate a promising tag with a one-variable controlled test.
+Use `dimension: "offer_label"` ("Offer terms") for exact deals or
+`offer_type` for categories.
 ```
 { "brand_name": "Acme", "dimension": "hook_type", "spend_threshold": 500 }
 ```
 
+### `get_offer_report`
+Compare the offers the workspace's ads showed in one call, highest spend first:
+spend, conversions, purchases on sales accounts, revenue, ROAS, and CPA.
+`offer` is the deal in plain words, so "20% off 2 / 25% off 3+" and another
+tiered deal get separate rows. `kind` distinguishes `offer`, `offer_no_terms`,
+and `no_offer`. Each ad-day counts under the terms on screen or spoken in
+that creative, plus its own primary text, headline, and description; a
+relaunch with a new deal splits the creative's results between offers by
+date. `significant` is false below `spend_threshold` (default `500`).
+`purchases` is only ever a purchase count. When every campaign in the window
+is a sales campaign it equals `conversions` and `conversions_are` is
+`"purchases"`. When the window mixes objectives, `conversions_are` is
+`"results"`: `conversions`, `roas`, and `cpa` pool every objective, while a
+row's `purchases` and `sales` block (`spend`, `purchases`, `revenue`, `roas`,
+`cpa`) count its sales-objective ads only, and `objective_mix` gives the row's
+spend by objective. A row that is mostly not sales carries no `purchases`.
+Optionally pass `date_preset` or
+`start_date` / `end_date` (`YYYY-MM-DD`). The API response passes through
+unchanged, including a free-tier `free_floor` response.
+```
+{ "brand_name": "Acme", "spend_threshold": 500, "date_preset": "last_30_days" }
+```
+
 ### `get_prebuilt_reports`
 Return ready-made Motion-style reports: best hooks, landing pages, messaging angles,
-audiences, offers, CTAs, visual formats, and brand-custom values. Add
+audiences, offers, CTAs, visual formats, and brand-custom values. Use
+`report_id: "offer_comparison"` for "Offer Comparison" by exact deal. Add
 `start_date` / `end_date` when the report should only cover a specific synced
 window. `limit` is clamped to 1–50 rows per report before the API request.
 ```
@@ -583,7 +615,8 @@ CTR, or CPA. Use this for Motion-style views like best hook x landing page x
 offer, founder x hook, audience x offer, or brand segment x product. Add
 `start_date` and `end_date` when the report should isolate a specific test
 window instead of the full synced history. `limit` is clamped to 1–50 rows
-before the API request.
+before the API request. Dimensions accept `offer_label` ("Offer terms") for
+exact deals alongside `offer_type` for categories.
 
 `attribution` accepts `blended`, `7d_click`, `1d_view`, or `incremental`.
 Omitting it and passing `blended` return the byte-identical legacy response.
@@ -613,6 +646,8 @@ plus dashboard-style preset state such as `view_type`, `date_range`,
 `group_by`, `metrics`, `filters`, `sort`, and `saved_metric_preset`.
 Current chart view types are `table`, `bar`, `line`, and `pie`.
 `save_custom_report` clamps `limit` to 1–50 rows before the API request.
+Saved `dimensions` also accept `offer_label` ("Offer terms") alongside
+`offer_type`.
 The API accepts `attribution` on a save request but does not persist it;
 `run_saved_custom_report` always replays blended attribution.
 ```

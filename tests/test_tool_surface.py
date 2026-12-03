@@ -54,6 +54,7 @@ PUBLIC_EXPECTED_TOOLS = {
     "sync_meta_performance",
     "get_meta_performance_summary",
     "get_taxonomy_performance",
+    "get_offer_report",
     "get_prebuilt_reports",
     "get_creative_strategy_report",
     "get_brain_learnings",
@@ -473,6 +474,15 @@ class ToolSurfaceTest(unittest.TestCase):
 
         self.assertEqual(normalize("angle"), "messaging_angle")
         self.assertEqual(normalize("hook_type"), "hook")
+
+    def test_offer_dimension_normalization_preserves_offer_type(self) -> None:
+        namespace = _load_pure_helpers({"_normalize_strategy_axis"})
+        normalize = namespace["_normalize_strategy_axis"]
+
+        self.assertEqual(normalize("offer_terms"), "offer_label")
+        self.assertEqual(normalize("offer_label"), "offer_label")
+        self.assertEqual(normalize("offer"), "offer_type")
+        self.assertEqual(normalize("offer_type"), "offer_type")
 
     def test_strategy_params_normalize_template_aliases(self) -> None:
         namespace = _load_pure_helpers(
@@ -1241,6 +1251,10 @@ class ToolSurfaceTest(unittest.TestCase):
         self.assertIn("CTA", props["cta"]["description"])
         self.assertIn("talent", props["talent"]["description"])
         self.assertIn("offer", props["offer"]["description"])
+        self.assertEqual(props["offer_label"]["type"], "string")
+        self.assertIn("exact", props["offer_label"]["description"])
+        self.assertIn("20% off 2 / 25% off 3+", props["offer_label"]["description"])
+        self.assertIn("facets.offer_labels", props["offer_label"]["description"])
         self.assertIn("audio", props["audio"]["description"])
         self.assertIn("season", props["season"]["description"])
         self.assertIn('"angle"', source)
@@ -1251,6 +1265,60 @@ class ToolSurfaceTest(unittest.TestCase):
         self.assertIn('"audio"', source)
         self.assertIn('"season"', source)
         self.assertIn('"sort"', source)
+
+    def test_offer_report_declares_taxonomy_style_schema(self) -> None:
+        tools = _declared_tools()
+        schema = tools["get_offer_report"]["inputSchema"]
+        props = schema["properties"]
+        taxonomy_props = tools["get_taxonomy_performance"]["inputSchema"][
+            "properties"
+        ]
+
+        self.assertEqual(schema["type"], "object")
+        self.assertEqual(set(props), set(taxonomy_props) - {"dimension"})
+        self.assertEqual(props["brand_name"]["type"], "string")
+        self.assertEqual(props["spend_threshold"]["type"], "number")
+        self.assertEqual(props["spend_threshold"]["default"], 500)
+        self.assertEqual(props["date_preset"], taxonomy_props["date_preset"])
+        self.assertEqual(props["start_date"], taxonomy_props["start_date"])
+        self.assertEqual(props["end_date"], taxonomy_props["end_date"])
+        self.assertNotIn("required", schema)
+        description = tools["get_offer_report"]["description"]
+        for term in (
+            "spend",
+            "purchases",
+            "revenue",
+            "ROAS",
+            "CPA",
+            "kind",
+            "ad-day",
+            "significant",
+        ):
+            self.assertIn(term, description)
+
+    def test_offer_label_is_a_report_dimension_but_not_a_timeseries_group(self) -> None:
+        tools = _declared_tools()
+        for tool_name, field in (
+            ("get_taxonomy_performance", "dimension"),
+            ("create_custom_report", "dimensions"),
+            ("save_custom_report", "dimensions"),
+            ("get_creative_strategy_report", "rows"),
+            ("get_creative_strategy_report", "columns"),
+        ):
+            description = tools[tool_name]["inputSchema"]["properties"][field][
+                "description"
+            ]
+            self.assertIn("offer_label", description, (tool_name, field))
+        report_id = tools["get_prebuilt_reports"]["inputSchema"]["properties"][
+            "report_id"
+        ]
+        self.assertIn("offer_comparison", report_id["description"])
+        for tool_name in (
+            "get_performance_timeseries",
+            "export_performance_timeseries_context",
+        ):
+            group_by = tools[tool_name]["inputSchema"]["properties"]["group_by"]
+            self.assertNotIn("offer_label", json.dumps(group_by))
 
     def test_analysis_form_data_matches_api_fields(self) -> None:
         namespace = _load_pure_helpers({"_analysis_form_data"})

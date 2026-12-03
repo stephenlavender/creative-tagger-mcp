@@ -2,6 +2,13 @@
 
 ## 0.2.5 - 2026-08-30
 
+- Added `get_offer_report` to compare each ad's exact deal by results, with
+  ad-day attribution, distinct offer/no-terms/no-offer kinds, the spend
+  significance floor, optional dates, and unchanged free-tier responses.
+- Added the exact `offer_label` library filter and exposed "Offer terms"
+  (`offer_label`) in taxonomy performance, custom and saved reports, and
+  strategy matrix axes. Added the `offer_terms` dimension alias while
+  preserving `offer` as `offer_type`, and documented `offer_comparison`.
 - Exposed `blended`, `7d_click`, `1d_view`, and `incremental` attribution on
   custom-report requests. Omitted and explicit `blended` preserve the legacy
   response; `incremental` stays labelled as modelled evidence, and unmeasured
