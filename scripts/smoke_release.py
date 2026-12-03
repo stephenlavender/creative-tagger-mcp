@@ -54,6 +54,7 @@ EXPECTED_TOOLS = {
     "sync_meta_performance",
     "get_meta_performance_summary",
     "get_taxonomy_performance",
+    "get_offer_report",
     "get_prebuilt_reports",
     "get_creative_strategy_report",
     "get_brain_learnings",

@@ -438,6 +438,7 @@ def _normalize_strategy_axis(value: Any) -> str:
         "message": "messaging_angle",
         "hook_type": "hook",
         "offer": "offer_type",
+        "offer_terms": "offer_label",
         "age": "demographic_age",
         "audience_age": "demographic_age",
         "demographic_age_range": "demographic_age",
@@ -604,6 +605,16 @@ _COMPACT_TOOL_DESCRIPTIONS = {
         "under-observed, and which standard values were never tried. Rows carry "
         "ROAS/CTR/thumbstop/funnel_score when performance memory exists."
     ),
+    "get_offer_report": (
+        "Compare offers by results in one call: spend, purchases, revenue, ROAS "
+        "and CPA for each offer the workspace's ads showed in the window. "
+        "offer is the deal in plain words; different tiered deals are separate "
+        "rows. kind distinguishes real offers, offers with no stated terms, and "
+        "no offer. Each ad-day counts under the offer that ad showed. "
+        "significant is false below spend_threshold. purchases is a purchase "
+        "count only: in a mixed-objective window it and sales cover a row's "
+        "sales ads."
+    ),
     "get_prebuilt_reports": (
         "Motion-style prebuilt reports for a brand: best hooks, landing pages, "
         "angles, audiences, offers, CTAs, visual formats, and brand-custom values, "
@@ -642,7 +653,8 @@ _COMPACT_TOOL_DESCRIPTIONS = {
         "Build a custom performance report from chosen standard/brand taxonomy "
         "dimensions, ranking the actual matched combinations by roas, funnel_score, "
         "spend, ctr, or cpa (e.g. hook x landing_page x offer_type). Rows include "
-        "parts/values so the winning combination can be explained. An optional "
+        "parts/values so the winning combination can be explained. "
+        "offer_label groups by Offer terms. An optional "
         "attribution basis changes only conversion-derived metrics; incremental is "
         "labelled modelled and unmeasured values never become zero."
     ),
@@ -651,7 +663,8 @@ _COMPACT_TOOL_DESCRIPTIONS = {
         "taxonomy-combination view plus optional dashboard preset state (view_type, "
         "date_range, grouping, metric set, filters, sort, metric preset) and a "
         "persisted report window. Attribution is deliberately not exposed because "
-        "the API does not persist it; every saved-report replay uses blended."
+        "the API does not persist it; every saved-report replay uses blended. "
+        "offer_label groups by Offer terms."
     ),
     "get_creative_leaderboard": (
         "Per-creative ranked leaderboard: which creatives to scale or kill. One row "
@@ -741,7 +754,7 @@ _COMPACT_TOOL_DESCRIPTIONS = {
 _SCHEMA_DESCRIPTION_FIELDS = {
     "analyze_creative": {"format"},
     "get_taxonomy": set(),
-    "list_library": {"sort", "format"},
+    "list_library": {"sort", "format", "offer_label"},
     "get_library_patterns": set(),
     "get_analysis": set(),
     "recommend": set(),
@@ -751,7 +764,8 @@ _SCHEMA_DESCRIPTION_FIELDS = {
     "get_meta_status": set(),
     "sync_meta_performance": {"attribution_windows"},
     "get_meta_performance_summary": set(),
-    "get_taxonomy_performance": set(),
+    "get_taxonomy_performance": {"dimension"},
+    "get_offer_report": set(),
     "get_prebuilt_reports": {"report_id"},
     # watch_signal_focus / watch_trajectory_focus / watch_coverage_focus (and the
     # timeseries signal_focus / trajectory_focus / coverage_focus) share one fixed
@@ -994,6 +1008,14 @@ async def list_tools() -> list[Tool]:
                     "offer": {
                         "type": "string",
                         "description": "Filter by offer type",
+                    },
+                    "offer_label": {
+                        "type": "string",
+                        "description": (
+                            "Filter by the exact offer the creative shows, e.g. "
+                            "'20% off 2 / 25% off 3+'. Valid values are in the "
+                            "response's facets.offer_labels."
+                        ),
                     },
                     "audio": {
                         "type": "string",
@@ -1408,12 +1430,49 @@ async def list_tools() -> list[Tool]:
                     "brand_name": {"type": "string"},
                     "dimension": {
                         "type": "string",
-                        "description": "Optional dimension filter, e.g. hook_type",
+                        "description": "Optional dimension, e.g. hook_type, offer_type, offer_label (Offer terms)",
                     },
                     "spend_threshold": {
                         "type": "number",
                         "default": 500,
                         "description": "Spend floor before reporting a tag-level observation",
+                    },
+                    "date_preset": {
+                        "type": "string",
+                        "default": "all_time",
+                        "description": "Optional date window preset: all_time, last_7_days, last_30_days, last_90_days, or custom",
+                    },
+                    "start_date": {
+                        "type": "string",
+                        "description": "Optional YYYY-MM-DD start date",
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "description": "Optional YYYY-MM-DD end date",
+                    },
+                },
+            },
+        ),
+        Tool(
+            name="get_offer_report",
+            description=(
+                "Compare offers by results in one call: spend, purchases, revenue, ROAS "
+                "and CPA for each offer the workspace's ads showed in the window. "
+                "offer is the deal in plain words; different tiered deals are separate "
+                "rows. kind distinguishes real offers, offers with no stated terms, and "
+                "no offer. Each ad-day counts under the offer that ad showed. "
+                "significant is false below spend_threshold. purchases is a purchase "
+                "count only: in a mixed-objective window it and sales cover a row's "
+                "sales ads."
+            ),
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "brand_name": {"type": "string"},
+                    "spend_threshold": {
+                        "type": "number",
+                        "default": 500,
+                        "description": "Spend floor before reporting an offer-level observation",
                     },
                     "date_preset": {
                         "type": "string",
@@ -1448,7 +1507,8 @@ async def list_tools() -> list[Tool]:
                         "type": "string",
                         "description": (
                             "Optional report filter, e.g. best_hooks, best_landing_pages, "
-                            "best_angles, best_audiences, best_offers"
+                            "best_angles, best_audiences, best_offers, "
+                            "offer_comparison (Offer Comparison)"
                         ),
                     },
                     "spend_threshold": {
@@ -1525,7 +1585,8 @@ async def list_tools() -> list[Tool]:
                             "Matrix row dimension, e.g. visual_format (execution style), "
                             "asset_type (production class), media_type (auto-detected "
                             "format), messaging_angle, format, hook, persona, product, "
-                            "offer_type, demographic_age, demographic_gender, "
+                            "offer_type, offer_label (Offer terms), demographic_age, "
+                            "demographic_gender, "
                             "demographic_segment, or demographic_signal. Taxonomy v2 "
                             "splits media type, asset type, and visual format into three "
                             "separate axes; ad_type is a deprecated alias for "
@@ -1542,7 +1603,8 @@ async def list_tools() -> list[Tool]:
                         "description": (
                             "Matrix column dimension, e.g. messaging_angle, visual_format, "
                             "asset_type, media_type, format, hook, persona, product, "
-                            "offer_type, demographic_gender, demographic_age, "
+                            "offer_type, offer_label (Offer terms), demographic_gender, "
+                            "demographic_age, "
                             "demographic_segment, or demographic_signal (ad_type is a "
                             "deprecated alias for visual_format). Demographics are "
                             "account-level only, with no per-ad key: pairing a creative "
@@ -2371,7 +2433,8 @@ async def list_tools() -> list[Tool]:
                 "can explain the winning combination. An optional attribution basis "
                 "changes only conversion-derived metrics. Omitted and blended retain "
                 "the legacy response; incremental is labelled modelled, and an "
-                "unmeasured conversion value is never represented as zero."
+                "unmeasured conversion value is never represented as zero. "
+                "offer_label groups by Offer terms."
             ),
             inputSchema={
                 "type": "object",
@@ -2384,7 +2447,8 @@ async def list_tools() -> list[Tool]:
                         "items": {"type": "string"},
                         "description": (
                             "Dimensions such as hook_type, landing_page, audience, "
-                            "offer_type, founder, product, or customer_segment"
+                            "offer_type, offer_label (Offer terms), founder, product, "
+                            "or customer_segment"
                         ),
                     },
                     "layer": {
@@ -2456,7 +2520,8 @@ async def list_tools() -> list[Tool]:
                 "or a richer dashboard preset with a saved view type, grouping, "
                 "metric set, filters, sort, and metric preset. Attribution is "
                 "deliberately not exposed because the API does not persist it; "
-                "running a saved report always replays blended attribution."
+                "running a saved report always replays blended attribution. "
+                "offer_label groups by Offer terms."
             ),
             inputSchema={
                 "type": "object",
@@ -2470,7 +2535,8 @@ async def list_tools() -> list[Tool]:
                         "items": {"type": "string"},
                         "description": (
                             "Dimensions such as hook_type, landing_page, audience, "
-                            "offer_type, founder, product, or customer_segment"
+                            "offer_type, offer_label (Offer terms), founder, product, "
+                            "or customer_segment"
                         ),
                     },
                     "layer": {
@@ -3210,6 +3276,7 @@ async def call_tool(
             "sync_meta_performance": _sync_meta_performance,
             "get_meta_performance_summary": _get_meta_performance_summary,
             "get_taxonomy_performance": _get_taxonomy_performance,
+            "get_offer_report": _get_offer_report,
             "get_prebuilt_reports": _get_prebuilt_reports,
             "get_creative_strategy_report": _get_creative_strategy_report,
             "get_brain_learnings": _get_brain_learnings,
@@ -3423,6 +3490,7 @@ async def _list_library(args: dict) -> list[TextContent]:
         "cta",
         "talent",
         "offer",
+        "offer_label",
         "audio",
         "season",
         "sort",
@@ -3766,6 +3834,27 @@ async def _get_taxonomy_performance(args: dict) -> list[TextContent]:
     async with httpx.AsyncClient(timeout=30.0, headers=_headers()) as client:
         resp = await client.get(
             f"{API_URL}/performance/by-taxonomy",
+            params=params,
+            headers=_headers(),
+        )
+        resp.raise_for_status()
+        return _text(resp.json())
+
+
+async def _get_offer_report(args: dict) -> list[TextContent]:
+    params: dict[str, Any] = {
+        "brand_name": args.get("brand_name", ""),
+        "spend_threshold": args.get("spend_threshold", 500),
+    }
+    if args.get("date_preset"):
+        params["date_preset"] = args["date_preset"]
+    if args.get("start_date"):
+        params["start_date"] = args["start_date"]
+    if args.get("end_date"):
+        params["end_date"] = args["end_date"]
+    async with httpx.AsyncClient(timeout=30.0, headers=_headers()) as client:
+        resp = await client.get(
+            f"{API_URL}/reports/offers",
             params=params,
             headers=_headers(),
         )

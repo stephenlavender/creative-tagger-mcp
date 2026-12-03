@@ -174,6 +174,65 @@ def test_custom_report_attribution_contract_survives_catalog_compaction():
     assert "blended" in replay_description
 
 
+def test_offer_report_schema_and_description_survive_catalog_compaction():
+    by_name = {tool.name: tool for tool in run(server.list_tools())}
+    tool = by_name["get_offer_report"]
+    props = tool.inputSchema["properties"]
+
+    assert set(props) == {
+        "brand_name",
+        "spend_threshold",
+        "date_preset",
+        "start_date",
+        "end_date",
+    }
+    assert props["brand_name"]["type"] == "string"
+    assert props["spend_threshold"] == {"type": "number", "default": 500}
+    assert props["date_preset"] == {"type": "string", "default": "all_time"}
+    assert props["start_date"]["type"] == "string"
+    assert props["end_date"]["type"] == "string"
+    for term in (
+        "spend",
+        "purchases",
+        "revenue",
+        "ROAS",
+        "CPA",
+        "kind",
+        "ad-day",
+        "significant",
+    ):
+        assert term in tool.description
+    assert "get_offer_report" in server._COMPACT_TOOL_DESCRIPTIONS
+    assert "get_offer_report" in server._SCHEMA_DESCRIPTION_FIELDS
+
+
+def test_offer_terms_contract_survives_catalog_compaction():
+    by_name = {tool.name: tool for tool in run(server.list_tools())}
+    offer_label = by_name["list_library"].inputSchema["properties"]["offer_label"]
+    assert offer_label["type"] == "string"
+    assert "exact" in offer_label["description"]
+    assert "facets.offer_labels" in offer_label["description"]
+    for tool_name, field in (
+        ("get_taxonomy_performance", "dimension"),
+        ("create_custom_report", "dimensions"),
+        ("save_custom_report", "dimensions"),
+        ("get_creative_strategy_report", "rows"),
+        ("get_creative_strategy_report", "columns"),
+    ):
+        description = by_name[tool_name].inputSchema["properties"][field][
+            "description"
+        ]
+        assert "offer_label" in description, (tool_name, field)
+    report_id = by_name["get_prebuilt_reports"].inputSchema["properties"]["report_id"]
+    assert "offer_comparison" in report_id["description"]
+    for tool_name in (
+        "get_performance_timeseries",
+        "export_performance_timeseries_context",
+    ):
+        group_by = by_name[tool_name].inputSchema["properties"]["group_by"]
+        assert "offer_label" not in json.dumps(group_by)
+
+
 # ---------------------------------------------------------------------------
 # Closed-vocabulary params without a schema enum: a param whose valid values
 # are a fixed set but that carries no JSON-schema `enum` has exactly one
@@ -297,6 +356,7 @@ def test_kept_closed_vocabulary_fields_carry_their_value_list_at_runtime():
 # tools..." sentence as their only remaining documented source.
 DROPPED_STANDARD_DATE_PRESET_FIELDS = {
     ("get_taxonomy_performance", "date_preset"),
+    ("get_offer_report", "date_preset"),
     ("get_meta_performance_summary", "date_preset"),
     ("get_brain_learnings", "date_preset"),
 }
@@ -492,6 +552,229 @@ def test_get_tool_sends_header_auth_and_query_params_without_api_key(mock_api):
     params = mock_api.query_params()
     assert params == {"limit": "5", "search": "BFCM", "sort": "roas"}
     assert "api_key" not in params
+
+
+def test_list_library_passes_exact_offer_label_filter(mock_api):
+    label = "20% off 2 / 25% off 3+"
+    body = {
+        "items": [{"offer_label": label, "offer_terms": {"tiers": [20, 25]}}],
+        "facets": {"offer_labels": [label]},
+    }
+    mock_api.queue(httpx.Response(200, json=body))
+
+    result = run(
+        server.call_tool(
+            "list_library",
+            {"brand_name": "Acme", "offer": "Percent Off", "offer_label": label},
+        )
+    )
+
+    assert as_json(result) == body
+    assert mock_api.last_request.url.path == "/auth/library"
+    assert mock_api.query_params() == {
+        "brand_name": "Acme",
+        "offer": "Percent Off",
+        "offer_label": label,
+    }
+
+
+def test_list_library_omits_offer_label_when_not_given(mock_api):
+    mock_api.queue(httpx.Response(200, json={"items": []}))
+
+    run(server.call_tool("list_library", {"offer": "Percent Off"}))
+
+    assert mock_api.query_params() == {"offer": "Percent Off"}
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ({}, {"brand_name": "", "spend_threshold": "500"}),
+        ({"brand_name": "Acme"}, {"brand_name": "Acme", "spend_threshold": "500"}),
+        ({"spend_threshold": 0}, {"brand_name": "", "spend_threshold": "0"}),
+        (
+            {"brand_name": "Acme", "spend_threshold": 125.5},
+            {"brand_name": "Acme", "spend_threshold": "125.5"},
+        ),
+        (
+            {"date_preset": "last_30_days"},
+            {
+                "brand_name": "",
+                "spend_threshold": "500",
+                "date_preset": "last_30_days",
+            },
+        ),
+        (
+            {"start_date": "2026-11-01"},
+            {"brand_name": "", "spend_threshold": "500", "start_date": "2026-11-01"},
+        ),
+        (
+            {"end_date": "2026-11-30"},
+            {"brand_name": "", "spend_threshold": "500", "end_date": "2026-11-30"},
+        ),
+        (
+            {
+                "brand_name": "Acme",
+                "spend_threshold": 750.25,
+                "date_preset": "custom",
+                "start_date": "2026-11-01",
+                "end_date": "2026-11-30",
+            },
+            {
+                "brand_name": "Acme",
+                "spend_threshold": "750.25",
+                "date_preset": "custom",
+                "start_date": "2026-11-01",
+                "end_date": "2026-11-30",
+            },
+        ),
+        (
+            {"date_preset": "", "start_date": None, "end_date": ""},
+            {"brand_name": "", "spend_threshold": "500"},
+        ),
+    ],
+    ids=[
+        "defaults",
+        "brand",
+        "zero-spend",
+        "float-spend",
+        "preset",
+        "start",
+        "end",
+        "custom",
+        "empty-dates",
+    ],
+)
+def test_get_offer_report_sends_query_params(mock_api, args, expected):
+    mock_api.queue(httpx.Response(200, json={"offers": []}))
+
+    result = run(server.call_tool("get_offer_report", args))
+
+    assert as_json(result) == {"offers": []}
+    assert len(mock_api.requests) == 1
+    assert mock_api.last_request.method == "GET"
+    assert mock_api.last_request.url.path == "/reports/offers"
+    assert mock_api.last_request.headers["x-api-key"] == "test-api-key-123"
+    assert mock_api.query_params() == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {
+            "offers": [
+                {
+                    "offer": "20% off 2 / 25% off 3+",
+                    "kind": "offer",
+                    "spend": 1000,
+                    "conversions": 25,
+                    "purchases": 25,
+                    "revenue": 3000,
+                    "roas": 3,
+                    "cpa": 40,
+                    "impressions": 100000,
+                    "clicks": 1000,
+                    "ctr": 1,
+                    "cvr": 2.5,
+                    "cpm": 10,
+                    "ads": 5,
+                    "spend_share": 0.5,
+                    "significant": True,
+                    "performance_label": "above_average",
+                },
+                {"offer": "15% off 2 / 30% off 3+", "kind": "offer", "spend": 600},
+                {
+                    "offer": "Percent Off (no terms shown)",
+                    "kind": "offer_no_terms",
+                    "spend": 250,
+                    "significant": False,
+                },
+                {
+                    "offer": "No Offer",
+                    "kind": "no_offer",
+                    "spend": 150,
+                    "significant": False,
+                },
+            ],
+            "totals": {"spend": 2000, "purchases": 40},
+            "conversions_are": "purchases",
+            "notes": ["Each ad-day uses the offer that ad showed."],
+            "date_window": {"start_date": "2026-11-01", "end_date": "2026-11-30"},
+            "coverage": {"tagged_ads": 10},
+            "future_metadata": {"preserve": True},
+        },
+        {
+            "offers": [
+                {
+                    "offer": "No Offer",
+                    "kind": "no_offer",
+                    "conversions": 12,
+                    "revenue": None,
+                    "roas": None,
+                }
+            ],
+            "totals": {"conversions": 12},
+            "conversions_are": "results",
+            "notes": [],
+        },
+        {"free_floor": {"reason": "paid_feature", "minimum_tier": "pro"}},
+    ],
+    ids=["sales", "results", "free-floor"],
+)
+def test_get_offer_report_returns_response_unchanged(mock_api, body):
+    mock_api.queue(httpx.Response(200, json=body))
+
+    result = run(server.call_tool("get_offer_report", {"brand_name": "Acme"}))
+
+    assert as_json(result) == body
+
+
+@pytest.mark.parametrize("tool_name", ["create_custom_report", "save_custom_report"])
+def test_custom_reports_pass_offer_label_dimension_unchanged(mock_api, tool_name):
+    mock_api.queue(httpx.Response(200, json={"ok": True}))
+
+    result = run(
+        server.call_tool(
+            tool_name,
+            {
+                "brand_name": "Acme",
+                "name": "Offer terms",
+                "dimensions": ["offer_label"],
+            },
+        )
+    )
+
+    assert as_json(result) == {"ok": True}
+    assert json.loads(mock_api.last_request.content)["dimensions"] == ["offer_label"]
+
+
+def test_taxonomy_performance_passes_offer_label_dimension_unchanged(mock_api):
+    mock_api.queue(httpx.Response(200, json={"ok": True}))
+
+    run(
+        server.call_tool(
+            "get_taxonomy_performance",
+            {"brand_name": "Acme", "dimension": "offer_label"},
+        )
+    )
+
+    assert mock_api.last_request.url.path == "/performance/by-taxonomy"
+    assert mock_api.query_params()["dimension"] == "offer_label"
+
+
+@pytest.mark.parametrize("axis", ["rows", "columns"])
+def test_strategy_matrix_passes_offer_label_axis_unchanged(mock_api, axis):
+    mock_api.queue(httpx.Response(200, json={"ok": True}))
+
+    run(
+        server.call_tool(
+            "get_creative_strategy_report",
+            {"brand_name": "Acme", axis: "offer_label"},
+        )
+    )
+
+    assert mock_api.last_request.url.path == "/reports/creative-strategy"
+    assert mock_api.query_params()[axis] == "offer_label"
 
 
 @pytest.mark.parametrize(
@@ -1409,6 +1692,7 @@ AUTH_SWEEP_CASES = [
         "GET",
         "/performance/by-taxonomy",
     ),
+    ("get_offer_report", {"brand_name": "Acme"}, "GET", "/reports/offers"),
     ("get_prebuilt_reports", {"brand_name": "Acme"}, "GET", "/reports/prebuilt"),
     (
         "get_creative_strategy_report",
