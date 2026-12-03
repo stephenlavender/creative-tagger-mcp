@@ -588,8 +588,10 @@ is a sales campaign it equals `conversions` and `conversions_are` is
 `"purchases"`. When the window mixes objectives, `conversions_are` is
 `"results"`: `conversions`, `roas`, and `cpa` pool every objective, while a
 row's `purchases` and `sales` block (`spend`, `purchases`, `revenue`, `roas`,
-`cpa`) count its sales-objective ads only, and `objective_mix` gives the row's
-spend by objective. A row that is mostly not sales carries no `purchases`.
+`cpa`) count its sales-objective ads only, `non_purchase_results` counts its
+other results, and `objective_mix` gives the row's spend by objective. A row
+that is mostly not sales carries no `purchases`. An ad-day with no captured
+copy is counted under the offer its creative shows.
 Optionally pass `date_preset` or
 `start_date` / `end_date` (`YYYY-MM-DD`). The API response passes through
 unchanged, including a free-tier `free_floor` response.
