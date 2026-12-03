@@ -583,15 +583,16 @@ and `no_offer`. Each ad-day counts under the terms on screen or spoken in
 that creative, plus its own primary text, headline, and description; a
 relaunch with a new deal splits the creative's results between offers by
 date. `significant` is false below `spend_threshold` (default `500`).
-`purchases` is only ever a purchase count. When every campaign in the window
-is a sales campaign it equals `conversions` and `conversions_are` is
-`"purchases"`. When the window mixes objectives, `conversions_are` is
+`purchases` is only ever a purchase count. When every result in the window
+is a purchase on a sales campaign it equals `conversions` and
+`conversions_are` is `"purchases"`. Otherwise `conversions_are` is
 `"results"`: `conversions`, `roas`, and `cpa` pool every objective, while a
 row's `purchases` and `sales` block (`spend`, `purchases`, `revenue`, `roas`,
 `cpa`) count its sales-objective ads only, `non_purchase_results` counts its
 other results, and `objective_mix` gives the row's spend by objective. A row
-that is mostly not sales carries no `purchases`. An ad-day with no captured
-copy is counted under the offer its creative shows.
+that is mostly not sales, or that spent nothing in the window, carries no
+`purchases`. An ad-day with no captured copy is counted under the offer its
+creative shows.
 Optionally pass `date_preset` or
 `start_date` / `end_date` (`YYYY-MM-DD`). The API response passes through
 unchanged, including a free-tier `free_floor` response.
